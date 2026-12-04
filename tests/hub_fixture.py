@@ -87,9 +87,10 @@ class World:
 
     def start_hook(self, event: str, payload: Payload = None, *flags: str) -> "subprocess.Popen[bytes]":
         """Start a hook without waiting for it; finish it with communicate()."""
-        stdin_file = Path(tempfile.mkstemp(dir=self.base, suffix=".json")[1])
-        stdin_file.write_bytes(_payload_bytes(payload))
-        with open(stdin_file, "rb") as stdin:
+        descriptor, stdin_name = tempfile.mkstemp(dir=self.base, suffix=".json")
+        with os.fdopen(descriptor, "wb") as stdin_file:
+            stdin_file.write(_payload_bytes(payload))
+        with open(stdin_name, "rb") as stdin:
             return subprocess.Popen(
                 [sys.executable, "-B", str(self.hub / HOOK_PROGRAM), event, *flags],
                 cwd=self.hub, env=self.env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

@@ -208,7 +208,7 @@ class SessionStartTest(unittest.TestCase):
         try:
             with open(os.fsencode(self.world.hub / "notes") + b"/caf\xe9.md", "wb") as handle:
                 handle.write(b"x\n")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             self.skipTest("this filesystem only stores valid UTF-8 names")
         self.world.commit_file(self.world.other, "notes/theirs.md", "theirs\n", push=True)
         self.world.commit_file(self.world.hub, "notes/mine.md", "mine\n")

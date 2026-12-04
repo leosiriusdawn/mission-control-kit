@@ -181,7 +181,7 @@ class TurnEndTest(unittest.TestCase):
         try:
             with open(raw_name, "wb") as handle:
                 handle.write(b"x\n")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             self.skipTest("this filesystem only stores valid UTF-8 names")
         write(self.world.hub / "notes" / "fine.md", "fine\n")
 
