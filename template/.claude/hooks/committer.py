@@ -74,7 +74,9 @@ def _attempt(
     staged_paths = {change.path for change in state.changes if change.staged}
     excluded = plan.defer + tuple(item.path for item in plan.held)
     unstage = tuple(path for path in excluded if path in staged_paths)
-    for command, paths in ((("reset", "-q"), unstage), (("add", "-A"), plan.stage)):
+    unstaged_paths = {change.path for change in state.changes if change.unstaged}
+    stage = tuple(path for path in plan.stage if path in unstaged_paths)
+    for command, paths in ((("reset", "-q"), unstage), (("add", "-A"), stage)):
         failure = _run_with_paths(git, command, paths, timeout)
         if failure is not None:
             return CommitResult(CommitKind.FAILED, failure=failure), state.index_lock

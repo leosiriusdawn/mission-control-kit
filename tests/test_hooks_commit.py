@@ -48,6 +48,26 @@ class TurnEndTest(unittest.TestCase):
         self.assertIn("notes/with space.md", self.world.tracked(self.world.hub))
         self.assertEqual(self.world.origin_head(), self.world.head(self.world.hub))
 
+    def test_changes_already_staged_by_git_rm_and_git_mv_are_committed(self) -> None:
+        hub = self.world.hub
+        self.world.commit_file(hub, "notes/removed.md", "going\n")
+        self.world.commit_file(hub, "inbox/moved.md", "filed\n")
+        self.world.git(hub, "rm", "-q", "notes/removed.md")
+        self.world.git(hub, "mv", "inbox/moved.md", "archive/moved.md")
+        write(hub / "notes" / "edited after staging.md", "one\n")
+        self.world.git(hub, "add", "--", "notes/edited after staging.md")
+        write(hub / "notes" / "edited after staging.md", "two\n")
+
+        self.turn_end()
+
+        tracked = self.world.tracked(hub)
+        self.assertNotIn("notes/removed.md", tracked)
+        self.assertNotIn("inbox/moved.md", tracked)
+        self.assertIn("archive/moved.md", tracked)
+        self.assertEqual(self.world.git(hub, "show", "HEAD:notes/edited after staging.md"), "two")
+        self.assertEqual(self.world.status(hub), "")
+        self.assertEqual(self.world.origin_head(), self.world.head(hub))
+
     def test_does_not_archive_transcripts(self) -> None:
         transcript = write_transcript(self.world.sources, self.session_id)
 

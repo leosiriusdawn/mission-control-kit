@@ -28,6 +28,7 @@ class Change:
     nested_repository: bool
     untracked: bool
     added: bool
+    unstaged: bool
 
 
 @dataclass(frozen=True)
@@ -139,17 +140,25 @@ def _parse_record(record: str) -> Optional[Change]:
     kind = record[:1]
     if kind == "?":
         path = record[2:]
-        return Change(path, staged=False, unmerged=False, nested_repository=path.endswith("/"), untracked=True, added=False)
+        return Change(
+            path, staged=False, unmerged=False, nested_repository=path.endswith("/"), untracked=True, added=False,
+            unstaged=True,
+        )
     if kind == "1":
         fields = record.split(" ", ORDINARY_FIELDS - 1)
         if len(fields) == ORDINARY_FIELDS:
             xy, submodule, path = fields[1], fields[2], fields[-1]
             nested = submodule.startswith("S")
-            return Change(path, xy[0] != ".", unmerged=False, nested_repository=nested, untracked=False, added=xy[0] == "A")
+            return Change(
+                path, xy[0] != ".", unmerged=False, nested_repository=nested, untracked=False, added=xy[0] == "A",
+                unstaged=xy[1] != ".",
+            )
     if kind == "u":
         fields = record.split(" ", UNMERGED_FIELDS - 1)
         if len(fields) == UNMERGED_FIELDS:
-            return Change(fields[-1], True, unmerged=True, nested_repository=False, untracked=False, added=False)
+            return Change(
+                fields[-1], True, unmerged=True, nested_repository=False, untracked=False, added=False, unstaged=True
+            )
     return None
 
 
