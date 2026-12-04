@@ -11,10 +11,56 @@ An area is a lasting domain of the user's life or work, not a task that will be 
 
 1. **Name**: kebab-case, short, unambiguous (like `house-build`). Confirm it does not collide with an existing top-level directory, including by letter case.
 2. **State the routing rule first**, in the mechanical form "X, Y, Z → `<name>/`". If you cannot state it mechanically, or it overlaps an existing rule, the area is probably mis-scoped: raise that with the user instead of creating it.
-3. **Create the spine**: `<name>/STATUS.md` and `<name>/decisions.md` only. `sources/`, `notes/`, `outputs/` are created on first use, not now.
-   - `STATUS.md`: frontmatter (`type: status`, `area: <name>`, `status: active`) and the sections **Current phase**, **Blockers**, **Next actions**.
-   - `decisions.md`: frontmatter (`type: decision`, `area: <name>`) and a one-line header saying it is append-only, dated entries, newest last, each with rationale.
+3. **Create the spine**: `<name>/STATUS.md` and `<name>/decisions.md` only, in the layouts under "Spine files" below. `sources/`, `notes/`, `outputs/` are created on first use, not now.
 4. **Register**:
    - Add the area to the Map in CLAUDE.md and its rule to the routing rules there. Where the new rule narrows an existing one, edit the old rule so the two do not overlap.
    - Add a row to the table in the root `INDEX.md`.
 5. **Commit** everything with the message `new-area: <name>`. If git says the index is locked, a hook is committing: wait a moment and retry.
+
+## Spine files
+
+`<name>/STATUS.md`:
+
+```markdown
+---
+title: <Area name> status
+date: <today, YYYY-MM-DD>
+type: status
+status: active
+area: <name>
+tags: []
+related: []
+---
+
+# <Area name> — status
+
+## Current phase
+
+<one or two lines on where this area stands today>
+
+## Blockers
+
+None recorded.
+
+## Next actions
+
+- <the first concrete next step, or "None recorded.">
+```
+
+`<name>/decisions.md`:
+
+```markdown
+---
+title: <Area name> decisions
+date: <today, YYYY-MM-DD>
+type: decision
+status: active
+area: <name>
+tags: []
+related: []
+---
+
+# <Area name> — decisions
+
+Append-only. One entry per decision, newest last, headed `## YYYY-MM-DD — <decision>` and followed by its rationale. An earlier entry is never rewritten; a reversal is recorded as a new entry.
+```

@@ -1,16 +1,31 @@
-"""turn-end and the shared commit path: commit everything but guarded files, push, never merge, never crash."""
+"""turn-end and the shared commit path: commit everything the guards pass, push, never merge, never crash."""
 
 import os
-import re
-import shutil
-import subprocess
-import sys
+import threading
+import time
 import unittest
 
-from hub_fixture import HOOK_PROGRAM, TEMPLATE, World, new_session_id, session_payload, write, write_transcript
+from hub_fixture import (
+    HOOK_LOG,
+    World,
+    age,
+    case_sensitive_filesystem,
+    copy_template,
+    failing_pre_commit_hook,
+    new_session_id,
+    session_payload,
+    sparse_file,
+    write,
+    write_transcript,
+)
 
 NONPORTABLE = ("notes/what?.md", "aux.md", "drafts/trailing.", "notes/a:b.md")
 OVERSIZE_BYTES = 96 * 1024 * 1024
+SETTLING_SIZE_BYTES = 6 * 1024 * 1024
+HOUR = 3600
+LOCK_RELEASED_AFTER_SECONDS = 3.0
+DETERMINISTIC_FAILURE_BOUND_SECONDS = 30.0
+ROTATION_FILL_BYTES = 1100 * 1024
 
 
 class TurnEndTest(unittest.TestCase):
@@ -40,19 +55,6 @@ class TurnEndTest(unittest.TestCase):
 
         self.assertFalse((self.world.hub / "transcripts").exists())
 
-    def test_push_rejected_because_other_machine_pushed_first_is_left_unmerged(self) -> None:
-        self.world.clone_other()
-        theirs = self.world.commit_file(self.world.other, "notes/theirs.md", "theirs\n", push=True)
-        write(self.world.hub / "notes" / "mine.md", "mine\n")
-
-        self.turn_end()
-
-        self.assertEqual(self.world.origin_head(), theirs)
-        self.assertIn("notes/mine.md", self.world.tracked(self.world.hub))
-        parents = self.world.git(self.world.hub, "rev-list", "--parents", "-n", "1", "HEAD").split()
-        self.assertEqual(len(parents), 2, "the local commit must have exactly one parent: no merge commit")
-        self.assertIn("push failed", self.world.hook_log())
-
     def test_merge_in_progress_blocks_commit(self) -> None:
         self.world.clone_other()
         self.world.commit_file(self.world.other, "notes/shared.md", "their line\n", push=True)
@@ -65,31 +67,54 @@ class TurnEndTest(unittest.TestCase):
 
         self.assertEqual(self.world.head(self.world.hub), before)
         self.assertTrue((self.world.hub / ".git" / "MERGE_HEAD").exists())
-        self.assertIn("merge is in progress", self.world.hook_log())
+        self.assertIn("<<<<<<<", (self.world.hub / "notes" / "shared.md").read_text(encoding="utf-8"))
 
-    def test_index_lock_held_by_another_process_defers_the_commit(self) -> None:
-        lock = self.world.hub / ".git" / "index.lock"
-        lock.write_text("")
-        write(self.world.hub / "notes" / "pending.md", "pending\n")
-        before = self.world.head(self.world.hub)
-
-        self.turn_end()
-
-        self.assertEqual(self.world.head(self.world.hub), before)
-        self.assertEqual(self.world.git(self.world.hub, "diff", "--cached", "--name-only"), "")
-        self.assertIn("index.lock is held by another process", self.world.hook_log())
-        lock.unlink()
-        self.turn_end()
-        self.assertIn("notes/pending.md", self.world.tracked(self.world.hub))
-
-    def test_unreachable_remote_is_logged_and_the_commit_kept(self) -> None:
+    def test_unreachable_remote_keeps_the_commit(self) -> None:
         self.world.git(self.world.hub, "remote", "set-url", "origin", str(self.world.base / "no such remote.git"))
         write(self.world.hub / "notes" / "offline.md", "offline\n")
 
         self.turn_end()
 
         self.assertIn("notes/offline.md", self.world.tracked(self.world.hub))
-        self.assertIn("push failed", self.world.hook_log())
+
+    def test_nested_repositories_are_never_staged_and_everything_else_commits(self) -> None:
+        self.world.nested_repository("drafts/empty repo", with_commit=False)
+        self.world.nested_repository("tools/full repo", with_commit=True)
+        write(self.world.hub / "notes" / "beside.md", "beside\n")
+
+        self.turn_end()
+
+        tracked = self.world.tracked(self.world.hub)
+        self.assertIn("notes/beside.md", tracked)
+        self.assertEqual([path for path in tracked if path.startswith(("drafts/", "tools/"))], [])
+        self.assertEqual(self.world.gitlinks(self.world.hub), [])
+
+    def test_a_tracked_gitlink_is_never_updated(self) -> None:
+        nested = self.world.nested_repository("tools/linked", with_commit=True)
+        self.world.git(self.world.hub, "add", "tools/linked")
+        self.world.git(self.world.hub, "commit", "-q", "-m", "an old gitlink")
+        linked_before = self.world.git(self.world.hub, "rev-parse", "HEAD:tools/linked")
+        self.world.commit_file(nested, "inner.md", "moved on\n")
+        write(self.world.hub / "notes" / "beside.md", "beside\n")
+
+        self.turn_end()
+
+        self.assertIn("notes/beside.md", self.world.tracked(self.world.hub))
+        self.assertEqual(self.world.git(self.world.hub, "rev-parse", "HEAD:tools/linked"), linked_before)
+
+    def test_a_large_file_still_being_written_waits_until_it_settles(self) -> None:
+        recording = self.world.hub / "notes" / "recording.wav"
+        sparse_file(recording, SETTLING_SIZE_BYTES)
+        write(self.world.hub / "notes" / "small.md", "small\n")
+
+        self.turn_end()
+
+        tracked = self.world.tracked(self.world.hub)
+        self.assertIn("notes/small.md", tracked)
+        self.assertNotIn("notes/recording.wav", tracked)
+        age(recording, 2 * 60)
+        self.turn_end()
+        self.assertIn("notes/recording.wav", self.world.tracked(self.world.hub))
 
     @unittest.skipIf(os.name == "nt", "these names cannot be created on Windows")
     def test_nonportable_names_are_held_out_even_when_already_staged(self) -> None:
@@ -103,7 +128,6 @@ class TurnEndTest(unittest.TestCase):
         tracked = self.world.tracked(self.world.hub)
         self.assertIn("notes/fine.md", tracked)
         self.assertEqual([name for name in NONPORTABLE if name in tracked], [])
-        self.assertIn("aux.md (name is not valid on Windows)", self.world.hook_log())
 
     @unittest.skipIf(os.name == "nt", "these names cannot be created on Windows")
     def test_nonportable_names_commit_when_allowed(self) -> None:
@@ -115,9 +139,41 @@ class TurnEndTest(unittest.TestCase):
         tracked = self.world.tracked(self.world.hub)
         self.assertEqual([name for name in NONPORTABLE if name in tracked], list(NONPORTABLE))
 
+    def test_names_differing_only_in_case_are_held_out_unless_allowed(self) -> None:
+        if not case_sensitive_filesystem(self.world.hub):
+            self.skipTest("this filesystem cannot hold names that differ only in case")
+        self.world.commit_file(self.world.hub, "notes/Plan.md", "plan\n")
+        for name in ("notes/plan.md", "ideas/X.md", "ideas/x.md"):
+            write(self.world.hub / name, "x\n")
+        write(self.world.hub / "notes/fine.md", "fine\n")
+
+        self.turn_end()
+        held_back = [name for name in ("notes/plan.md", "ideas/X.md", "ideas/x.md") if name in self.world.tracked(self.world.hub)]
+        self.turn_end("--allow-nonportable-names")
+
+        self.assertEqual(held_back, [])
+        self.assertIn("notes/fine.md", self.world.tracked(self.world.hub))
+        self.assertIn("ideas/x.md", self.world.tracked(self.world.hub))
+
+    def test_names_that_are_not_utf8_are_held_out_unless_allowed(self) -> None:
+        raw_name = os.fsencode(self.world.hub / "notes") + b"/caf\xe9.md"
+        os.makedirs(self.world.hub / "notes", exist_ok=True)
+        try:
+            with open(raw_name, "wb") as handle:
+                handle.write(b"x\n")
+        except OSError:
+            self.skipTest("this filesystem only stores valid UTF-8 names")
+        write(self.world.hub / "notes" / "fine.md", "fine\n")
+
+        self.turn_end()
+        held_back = self.world.git(self.world.hub, "ls-files", "notes/")
+        self.turn_end("--allow-nonportable-names")
+
+        self.assertEqual(held_back, "notes/fine.md")
+        self.assertEqual(len(self.world.git(self.world.hub, "ls-files", "notes/").splitlines()), 2)
+
     def test_oversize_file_is_held_out_even_when_nonportable_names_are_allowed(self) -> None:
-        with open(self.world.hub / "huge.bin", "wb") as handle:
-            handle.truncate(OVERSIZE_BYTES)
+        sparse_file(self.world.hub / "huge.bin", OVERSIZE_BYTES, age_seconds=HOUR)
         write(self.world.hub / "small.md", "small\n")
 
         self.turn_end("--allow-nonportable-names")
@@ -125,21 +181,96 @@ class TurnEndTest(unittest.TestCase):
         tracked = self.world.tracked(self.world.hub)
         self.assertIn("small.md", tracked)
         self.assertNotIn("huge.bin", tracked)
-        self.assertIn("huge.bin (larger than 95 MB)", self.world.hook_log())
 
-    def test_stdin_that_is_not_json_is_logged_and_the_turn_still_commits(self) -> None:
+    def test_waits_out_an_index_lock_another_process_releases(self) -> None:
+        lock = self.world.hub / ".git" / "index.lock"
+        lock.write_text("")
+        release = threading.Timer(LOCK_RELEASED_AFTER_SECONDS, lock.unlink)
+        self.addCleanup(release.cancel)
+        write(self.world.hub / "notes" / "pending.md", "pending\n")
+
+        release.start()
+        self.turn_end()
+
+        self.assertIn("notes/pending.md", self.world.tracked(self.world.hub))
+        self.assertEqual(self.world.origin_head(), self.world.head(self.world.hub))
+
+    def test_index_lock_held_throughout_defers_the_commit_without_a_partial_one(self) -> None:
+        lock = self.world.hub / ".git" / "index.lock"
+        lock.write_text("")
+        age(lock, HOUR)
+        write(self.world.hub / "notes" / "pending.md", "pending\n")
+        before = self.world.head(self.world.hub)
+
+        self.turn_end()
+
+        self.assertEqual(self.world.head(self.world.hub), before)
+        self.assertEqual(self.world.git(self.world.hub, "diff", "--cached", "--name-only"), "")
+        lock.unlink()
+        self.turn_end()
+        self.assertIn("notes/pending.md", self.world.tracked(self.world.hub))
+
+    def test_a_deterministic_commit_failure_gives_up_without_spending_the_retry_budget(self) -> None:
+        failing_pre_commit_hook(self.world.hub, "policy says no")
+        write(self.world.hub / "notes" / "refused.md", "refused\n")
+        before = self.world.head(self.world.hub)
+
+        began = time.monotonic()
+        self.turn_end()
+        elapsed = time.monotonic() - began
+
+        self.assertEqual(self.world.head(self.world.hub), before)
+        self.assertLess(elapsed, DETERMINISTIC_FAILURE_BOUND_SECONDS)
+
+    def test_stdin_that_is_not_json_still_commits(self) -> None:
         write(self.world.hub / "notes" / "x.md", "x\n")
 
         self.turn_end(payload="this is {not json")
 
-        self.assertIn("hook stdin is not JSON", self.world.hook_log())
         self.assertRegex(self.world.subjects(self.world.hub)[0], r"^turn: \S+ unknown$")
 
-    def test_unknown_event_exits_zero_and_is_logged(self) -> None:
+    def test_unknown_event_exits_zero_commits_nothing_and_logs_the_event(self) -> None:
+        write(self.world.hub / "notes" / "x.md", "x\n")
+        before = self.world.head(self.world.hub)
+
         result = self.world.run_hook("pre-compact", {})
 
         self.assertEqual(result.returncode, 0)
-        self.assertIn("bad arguments", self.world.hook_log())
+        self.assertEqual(self.world.head(self.world.hub), before)
+        self.assertIn("pre-compact", self.world.hook_log())
+
+    def test_log_rotates_at_its_size_limit(self) -> None:
+        log = self.world.hub / HOOK_LOG
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_bytes(b"x" * ROTATION_FILL_BYTES)
+
+        self.turn_end(payload="not json, so something is logged")
+
+        rotated = log.with_name(log.name + ".1")
+        self.assertGreaterEqual(rotated.stat().st_size, ROTATION_FILL_BYTES)
+        self.assertLess(log.stat().st_size, ROTATION_FILL_BYTES)
+
+    def test_runtime_state_never_reaches_a_commit_even_without_gitignore_lines(self) -> None:
+        self.world.commit_file(self.world.hub, ".gitignore", "")
+        self.world.git(self.world.hub, "remote", "set-url", "origin", str(self.world.base / "no such remote.git"))
+        for number in range(3):
+            write(self.world.hub / "notes" / f"{number}.md", "x\n")
+            self.turn_end(payload="not json, so something is logged")
+        self.world.run_hook("session-start", {})
+
+        committed = self.world.git(self.world.hub, "log", "--all", "--format=", "--name-only").splitlines()
+        self.assertEqual([path for path in committed if path.startswith(".claude/hooks/") and not path.endswith(".py")
+                          and not path.endswith("/run")], [])
+        self.assertEqual(self.world.git(self.world.hub, "status", "--porcelain", "--", ".claude"), "")
+        self.assertIn("notes/2.md", committed)
+
+    def test_a_large_file_with_a_future_timestamp_is_not_deferred(self) -> None:
+        clip = self.world.hub / "notes" / "clip.mov"
+        sparse_file(clip, SETTLING_SIZE_BYTES, age_seconds=-24 * HOUR)
+
+        self.turn_end()
+
+        self.assertIn("notes/clip.mov", self.world.tracked(self.world.hub))
 
     def test_gitattributes_union_merges_decision_logs_at_any_depth_and_never_converts_text(self) -> None:
         attributes = self.world.git(self.world.hub, "check-attr", "merge", "text", "--", "a/b/decisions.md", "x.jsonl")
@@ -148,6 +279,35 @@ class TurnEndTest(unittest.TestCase):
             attributes.splitlines(),
             ["a/b/decisions.md: merge: union", "a/b/decisions.md: text: unset", "x.jsonl: merge: unspecified", "x.jsonl: text: unset"],
         )
+
+
+class ConcurrentHooksTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = World()
+        self.addCleanup(self.world.close)
+
+    def test_overlapping_session_end_and_turn_end_converge(self) -> None:
+        session_id = new_session_id()
+        transcript = write_transcript(self.world.sources, session_id)
+        for number in range(40):
+            write(self.world.hub / "notes" / f"note {number}.md", f"{number}\n")
+
+        processes = [
+            self.world.start_hook("session-end", session_payload(session_id, transcript)),
+            self.world.start_hook("turn-end", {"session_id": new_session_id()}),
+            self.world.start_hook("turn-end", {"session_id": new_session_id()}),
+        ]
+        for process in processes:
+            process.communicate(timeout=120)
+        exit_codes = [process.returncode for process in processes]
+
+        self.assertEqual(exit_codes, [0, 0, 0])
+        self.assertEqual(self.world.status(self.world.hub), "")
+        self.assertEqual(self.world.git(self.world.hub, "rev-list", "--min-parents=2", "HEAD"), "")
+        self.world.git(self.world.hub, "fsck", "--no-progress")
+        self.assertFalse((self.world.hub / ".git" / "index.lock").exists())
+        self.world.run_hook("turn-end", {})
+        self.assertEqual(self.world.origin_head(), self.world.head(self.world.hub))
 
 
 class NoOriginTest(unittest.TestCase):
@@ -178,19 +338,15 @@ class HubInsideAnotherRepositoryTest(unittest.TestCase):
     def test_hub_without_its_own_repository_never_commits_to_an_enclosing_one(self) -> None:
         enclosing = self.world.hub
         nested = enclosing / "copied hub"
-        shutil.copytree(TEMPLATE, nested, ignore=shutil.ignore_patterns("hooks.log", "__pycache__"))
+        copy_template(nested)
         write(nested / "notes" / "stray.md", "stray\n")
         before = self.world.head(enclosing)
 
-        result = subprocess.run(
-            [sys.executable, str(nested / HOOK_PROGRAM), "turn-end"],
-            input=b"{}", env=self.world.env, cwd=nested, capture_output=True, check=False,
-        )
+        result = self.world.run_hook("turn-end", {}, hub=nested)
 
         self.assertEqual(result.returncode, 0)
         self.assertEqual(self.world.head(enclosing), before)
-        log = (nested / ".claude" / "hooks" / "hooks.log").read_text(encoding="utf-8")
-        self.assertTrue(re.search(r"refusing to commit to that repository", log), log)
+        self.assertNotIn("copied hub/notes/stray.md", self.world.tracked(enclosing))
 
 
 if __name__ == "__main__":

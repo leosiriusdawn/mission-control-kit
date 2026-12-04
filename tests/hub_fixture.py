@@ -18,7 +18,9 @@ TEMPLATE = KIT_ROOT / "template"
 HOOKS = Path(".claude") / "hooks"
 LAUNCHER = HOOKS / "run"
 HOOK_PROGRAM = HOOKS / "hub_hook.py"
-HOOK_LOG = HOOKS / "hooks.log"
+RUNTIME = Path(".git") / "hub-hooks"
+HOOK_LOG = RUNTIME / "hooks.log"
+SYNC_STATUS = RUNTIME / "sync-status.json"
 BRANCH = "main"
 START = "2026-03-01T12:00:00.000Z"
 ARCHIVE_FOLDER = Path("transcripts") / "2026" / "03"
@@ -40,7 +42,7 @@ Payload = Union[dict[str, Any], str, None]
 class World:
     """A temp directory holding origin.git, the hub under test, another machine's clone, and Claude's transcript folder."""
 
-    def __init__(self, with_origin: bool = True) -> None:
+    def __init__(self, with_origin: bool = True, publish: bool = True) -> None:
         self.base = Path(tempfile.mkdtemp(prefix="hub hooks "))
         self.home = self.base / "home dir"
         self.home.mkdir()
@@ -51,7 +53,7 @@ class World:
         self.other = self.base / "other machine"
         self.sources = self.base / "claude home" / "projects" / "-my hub"
         self.sources.mkdir(parents=True)
-        self._create_hub(with_origin)
+        self._create_hub(with_origin, publish)
 
     def close(self) -> None:
         if sys.version_info >= (3, 12):
@@ -67,9 +69,11 @@ class World:
             raise AssertionError(f"git {' '.join(args)} in {repo} failed: {result.stderr.decode(errors='replace')}")
         return result.stdout.decode("utf-8", "replace").strip()
 
-    def run_hook(self, event: str, payload: Payload = None, *flags: str, cwd: Optional[Path] = None) -> "subprocess.CompletedProcess[bytes]":
-        command = [sys.executable, str(self.hub / HOOK_PROGRAM), event, *flags]
-        return self._run(command, payload, cwd)
+    def run_hook(
+        self, event: str, payload: Payload = None, *flags: str, hub: Optional[Path] = None
+    ) -> "subprocess.CompletedProcess[bytes]":
+        command = [sys.executable, "-B", str((hub or self.hub) / HOOK_PROGRAM), event, *flags]
+        return self._run(command, payload, hub)
 
     def run_launcher(
         self, event: str, payload: Payload = None, launcher: Optional[Path] = None, path_prefix: Optional[Path] = None
@@ -81,19 +85,35 @@ class World:
             env["PATH"] = f"{path_prefix}{os.pathsep}{env.get('PATH', '')}"
         return self._run([sh, str(launcher or self.hub / LAUNCHER), event], payload, None, env)
 
+    def start_hook(self, event: str, payload: Payload = None, *flags: str) -> "subprocess.Popen[bytes]":
+        """Start a hook without waiting for it; finish it with communicate()."""
+        stdin_file = Path(tempfile.mkstemp(dir=self.base, suffix=".json")[1])
+        stdin_file.write_bytes(_payload_bytes(payload))
+        with open(stdin_file, "rb") as stdin:
+            return subprocess.Popen(
+                [sys.executable, "-B", str(self.hub / HOOK_PROGRAM), event, *flags],
+                cwd=self.hub, env=self.env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+
     def _run(
         self, command: list[str], payload: Payload, cwd: Optional[Path], env: Optional[dict[str, str]] = None
     ) -> "subprocess.CompletedProcess[bytes]":
-        data = payload if isinstance(payload, str) else json.dumps(payload or {})
         return subprocess.run(
             command,
             cwd=cwd or self.hub,
             env=env or self.env,
-            input=data.encode("utf-8"),
+            input=_payload_bytes(payload),
             capture_output=True,
             timeout=HOOK_TIMEOUT,
             check=False,
         )
+
+    def backdate_failures(self, activity: str, seconds: float) -> None:
+        """Move the start of a recorded run of failures into the past, as os.utime ages a file."""
+        path = self.hub / SYNC_STATUS
+        status = json.loads(path.read_text(encoding="utf-8"))
+        status[activity]["failing_since"] -= seconds
+        path.write_text(json.dumps(status), encoding="utf-8")
 
     def hook_log(self) -> str:
         path = self.hub / HOOK_LOG
@@ -104,6 +124,23 @@ class World:
 
     def origin_head(self) -> str:
         return self.git(self.origin, "rev-parse", BRANCH)
+
+    def origin_branches(self) -> list[str]:
+        return self.git(self.origin, "for-each-ref", "--format=%(refname:short)", "refs/heads/").splitlines()
+
+    def status(self, repo: Path) -> str:
+        return self.git(repo, "status", "--porcelain")
+
+    def gitlinks(self, repo: Path) -> list[str]:
+        return [line for line in self.git(repo, "ls-files", "-s").splitlines() if line.startswith("160000")]
+
+    def nested_repository(self, relative: str, with_commit: bool) -> Path:
+        path = self.hub / relative
+        path.mkdir(parents=True)
+        self.git(path, "init", "-q", "-b", BRANCH)
+        if with_commit:
+            self.commit_file(path, "inner.md", "inner\n")
+        return path
 
     def subjects(self, repo: Path) -> list[str]:
         return self.git(repo, "log", "--format=%s").splitlines()
@@ -122,15 +159,22 @@ class World:
     def clone_other(self) -> None:
         self.git(self.base, "clone", "-q", str(self.origin), str(self.other))
 
-    def _create_hub(self, with_origin: bool) -> None:
-        shutil.copytree(TEMPLATE, self.hub, ignore=shutil.ignore_patterns("hooks.log", "__pycache__"))
+    def _create_hub(self, with_origin: bool, publish: bool) -> None:
+        copy_template(self.hub)
         self.git(self.hub, "init", "-q", "-b", BRANCH)
-        self.git(self.hub, "add", "-A")
-        self.git(self.hub, "commit", "-q", "-m", "hub skeleton")
+        if publish:
+            self.git(self.hub, "add", "-A")
+            self.git(self.hub, "commit", "-q", "-m", "hub skeleton")
         if with_origin:
             self.git(self.base, "init", "-q", "--bare", "-b", BRANCH, str(self.origin))
             self.git(self.hub, "remote", "add", "origin", str(self.origin))
+        if with_origin and publish:
             self.git(self.hub, "push", "-q", "-u", "origin", BRANCH)
+
+
+def copy_template(destination: Path) -> None:
+    runtime = ("hooks.log*", "sync-status.*", "push.lock", "__pycache__")
+    shutil.copytree(TEMPLATE, destination, ignore=shutil.ignore_patterns(*runtime))
 
 
 def session_payload(session_id: str, transcript: Optional[Path]) -> dict[str, Any]:
@@ -163,9 +207,32 @@ def append_turn(transcript: Path, session_id: str, role: str, text: str) -> None
         handle.write(json.dumps(_message(session_id, role, text, "2026-04-02T09:30:00.000Z")) + "\n")
 
 
+def sparse_file(path: Path, size: int, age_seconds: float = 0) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.truncate(size)
+    age(path, age_seconds)
+
+
 def age(path: Path, seconds: float) -> None:
     when = time.time() - seconds
     os.utime(path, (when, when))
+
+
+def failing_pre_commit_hook(repo: Path, message: str) -> None:
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(f'#!/bin/sh\necho "{message}" >&2\nexit 1\n', encoding="utf-8")
+    hook.chmod(0o755)
+
+
+def case_sensitive_filesystem(folder: Path) -> bool:
+    probe = folder / "case-probe-a"
+    probe.write_text("")
+    try:
+        return not (folder / "CASE-PROBE-A").exists()
+    finally:
+        probe.unlink()
 
 
 def write(path: Path, text: str) -> None:
@@ -187,6 +254,10 @@ def stub_programs(folder: Path, names: Iterable[str], real_python: Optional[str]
     if real_python is not None:
         (folder / "python").symlink_to(real_python)
     return folder
+
+
+def _payload_bytes(payload: Payload) -> bytes:
+    return (payload if isinstance(payload, str) else json.dumps(payload or {})).encode("utf-8")
 
 
 def _message(session_id: str, role: str, text: str, timestamp: str) -> dict[str, Any]:

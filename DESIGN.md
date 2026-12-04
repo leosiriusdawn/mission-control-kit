@@ -72,7 +72,13 @@ What can and cannot conflict when two machines both worked:
 - `decisions.md` files are append-only and are marked `merge=union` in `.gitattributes`, so git keeps both machines' entries without asking.
 - `STATUS.md` files are rewritten often and can genuinely conflict. Claude resolves those at the next session start.
 
-Two guards run before each commit. A file over 95 MB is held out, because the common hosts reject files over 100 MB and one such file would block every push. A file whose name is illegal on Windows is held out, because one such file breaks checkout on a Windows machine. Held-out files are reported at the next session start.
+The hooks' own log, status record and lock files live inside the repository's `.git` directory (`.git/hub-hooks/`), so they can never be committed and need no ignore rules.
+
+A known gap: Claude Code writes a session's final reply to its transcript after the session-end hook has run, so an archive first lands without its last message. The hooks catch this up at the next session start or session end on the same machine, once that transcript has been untouched for 30 minutes. On a machine that is not used again, the last message stays only in Claude Code's local copy.
+
+Guards run before each commit. A file over 95 MB is held out, because the common hosts reject files over 100 MB and one such file would block every push. A file whose name is illegal on Windows, or differs from another only by letter case, is held out, because one such file breaks checkout on a Windows or macOS machine. A git repository placed inside the hub is held out, because git would record a pointer to it and none of its content. Held-out files are reported at the next session start. A file of 5 MB or more is not committed until it has stopped changing for a minute, so a recording being written is not captured in pieces.
+
+The hooks never answer a prompt. They push only to a branch the remote already has, never create a merge, never force, and say so at session start when commits or pushes keep failing: after ten minutes of failed commits, or twelve hours of failed pushes, since a laptop that is merely offline needs no attention.
 
 Rejected: keeping the hub in a cloud-synced folder (Dropbox, OneDrive, iCloud Drive) instead of using a git remote. Sync services copy a repository's internal files piecemeal and corrupt it.
 

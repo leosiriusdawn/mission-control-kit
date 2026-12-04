@@ -8,9 +8,6 @@ desktop.ini
 .index/
 *.tmp
 
-# hook runtime log
-.claude/hooks/hooks.log
-
 # per-machine Claude Code settings
 .claude/settings.local.json
 

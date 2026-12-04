@@ -19,10 +19,10 @@ FRESH_SECONDS = 30 * 60
 SWEEP_WRITE_LIMIT = 25
 
 
-class Outcome(Enum):
-    WRITTEN = "archived"
-    CURRENT = "already archived"
-    ARCHIVE_LARGER = "kept the existing archive because it is larger than the source"
+class ArchiveAction(Enum):
+    COPY = "copy"
+    NONE_NEEDED = "already archived"
+    KEEP_LARGER_ARCHIVE = "kept the existing archive because it is larger than the source"
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,7 @@ def parse_session_id(text: object) -> Optional[str]:
 
 
 def archive_session(source: Optional[Path], root: Path, deadline: float, log: HookLog) -> None:
+    """Archive this session's transcript, then sweep up settled transcripts beside it."""
     if source is None:
         log.write("hook input has no transcript_path; nothing to archive")
         return
@@ -66,6 +67,12 @@ def archive_session(source: Optional[Path], root: Path, deadline: float, log: Ho
     else:
         index, _ = _archive_logged(current, root, index, log)
     _sweep(source, root, index, deadline, log)
+
+
+def sweep_settled(source: Optional[Path], root: Path, deadline: float, log: HookLog) -> None:
+    """Archive the settled transcripts beside this session's, catching missed sessions and late-written tails."""
+    if source is not None:
+        _sweep(source, root, _index_archives(root), deadline, log)
 
 
 def _index_archives(root: Path) -> ArchiveIndex:
@@ -91,33 +98,34 @@ def _archived_session_part(stem: str) -> Optional[str]:
     return session_part if stem[10:11] == "-" and len(session_part) >= 8 else None
 
 
-def _archive_transcript(transcript: Transcript, root: Path, index: ArchiveIndex) -> tuple[Outcome, Path]:
+def _archive_transcript(transcript: Transcript, root: Path, index: ArchiveIndex) -> tuple[ArchiveAction, Path]:
     target = _archive_path(transcript, root, index)
-    outcome = _freshness(transcript.path, target)
-    if outcome is not Outcome.WRITTEN:
-        return outcome, target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _replace_atomically(target, lambda temporary: shutil.copyfile(transcript.path, temporary))
-    _replace_atomically(target.with_suffix(".md"), lambda temporary: _write_text(temporary, render_markdown(target)))
-    return Outcome.WRITTEN, target
+    action = _action_needed(transcript.path, target)
+    if action is ArchiveAction.COPY:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _replace_atomically(target, lambda temporary: shutil.copyfile(transcript.path, temporary))
+        _replace_atomically(target.with_suffix(".md"), lambda temporary: _write_text(temporary, render_markdown(target)))
+    return action, target
 
 
 def _archive_logged(transcript: Transcript, root: Path, index: ArchiveIndex, log: HookLog) -> tuple[ArchiveIndex, bool]:
     try:
-        outcome, target = _archive_transcript(transcript, root, index)
+        action, target = _archive_transcript(transcript, root, index)
     except OSError as error:
         log.write(f"archiving {transcript.path} failed: {error}")
         return index, False
-    if outcome is not Outcome.CURRENT:
-        log.write(f"{outcome.value}: {transcript.path} -> {target}")
-    return index.including(target, transcript.short_id), outcome is Outcome.WRITTEN
+    if action is ArchiveAction.COPY:
+        log.write(f"archived {transcript.path} -> {target}")
+    elif action is ArchiveAction.KEEP_LARGER_ARCHIVE:
+        log.write(f"{action.value}: {transcript.path} -> {target}")
+    return index.including(target, transcript.short_id), action is ArchiveAction.COPY
 
 
 def _sweep(source: Path, root: Path, index: ArchiveIndex, deadline: float, log: HookLog) -> None:
     writes = 0
     for transcript in _settled_siblings(source):
         if writes >= SWEEP_WRITE_LIMIT or time.monotonic() > deadline:
-            log.write(f"catch-up sweep stopped after {writes} archive(s); the rest wait for a later session end")
+            log.write(f"catch-up sweep stopped after {writes} archive(s); the rest wait for a later run")
             return
         index, written = _archive_logged(transcript, root, index, log)
         writes += written
@@ -146,10 +154,13 @@ def _settled_siblings(source: Path) -> list[Transcript]:
 
 def _archive_path(transcript: Transcript, root: Path, index: ArchiveIndex) -> Path:
     identity = first_string_field(transcript.path, "sessionId")
-    for existing in index.by_short_id.get(transcript.short_id, ()):
-        recorded = first_string_field(existing, "sessionId")
-        if identity is None or recorded is None or identity == recorded:
-            return existing
+    same_session = [
+        existing
+        for existing in index.by_short_id.get(transcript.short_id, ())
+        if identity is None or first_string_field(existing, "sessionId") in (None, identity)
+    ]
+    if same_session:
+        return max(same_session, key=lambda existing: (_size_or_zero(existing), existing.name))
     day = _start_date(transcript.path)
     folder = root / ARCHIVE_DIR / f"{day:%Y}" / f"{day:%m}"
     target = folder / f"{_archive_stem(day, transcript.short_id)}.jsonl"
@@ -167,16 +178,16 @@ def _start_date(path: Path) -> datetime.date:
     return started.replace(tzinfo=datetime.timezone.utc).astimezone().date()
 
 
-def _freshness(source: Path, target: Path) -> Outcome:
+def _action_needed(source: Path, target: Path) -> ArchiveAction:
     if not target.exists():
-        return Outcome.WRITTEN
+        return ArchiveAction.COPY
     source_size = source.stat().st_size
     archived_size = target.stat().st_size
     if archived_size > source_size:
-        return Outcome.ARCHIVE_LARGER
+        return ArchiveAction.KEEP_LARGER_ARCHIVE
     if archived_size == source_size and target.with_suffix(".md").exists():
-        return Outcome.CURRENT
-    return Outcome.WRITTEN
+        return ArchiveAction.NONE_NEEDED
+    return ArchiveAction.COPY
 
 
 def _transcript_at(path: Path) -> Optional[Transcript]:
@@ -187,10 +198,14 @@ def _transcript_at(path: Path) -> Optional[Transcript]:
 
 
 def _has_content(path: Path) -> bool:
+    return _size_or_zero(path) > 0
+
+
+def _size_or_zero(path: Path) -> int:
     try:
-        return path.stat().st_size > 0
+        return path.stat().st_size
     except OSError:
-        return False
+        return 0
 
 
 def _replace_atomically(target: Path, write: Callable[[Path], object]) -> None:

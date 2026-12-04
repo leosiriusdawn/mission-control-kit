@@ -31,7 +31,7 @@ title: Heat pump vs MVHR sizing decision
 date: 2026-06-11          # ISO, creation date
 type: note                 # note | decision | source | output | session | status | index
 status: active             # active | draft | done | archived
-area: house-build          # top-level dir
+area: house-build          # top-level dir (`inbox` for a note not yet filed)
 tags: [heating, regs-part-l]
 related: []                # paths to related notes, relative to this note's folder
 ---
@@ -63,8 +63,9 @@ Three hooks wired in `.claude/settings.json` do this. Do not replicate them by h
 - **Session end**: archives the session transcript into `transcripts/`, catches up any session whose end was missed, commits and pushes.
 - If the session-start hook reports that the hub has **diverged** from its remote: before any other work, merge the remote branch, keep both sides' content in every conflict (ask the user only where two versions genuinely contradict), commit and push. Never force-push, rebase or discard commits.
 - If it lists files **held out of commits**: rename a file whose name is illegal on Windows; move a file over 95 MB into a gitignored media folder. Tell the user either way, because until it is fixed that file is not backed up.
+- Any other note from the hooks beginning `Hub sync:` (commits or pushes that keep failing, the wrong branch, a folder that was not cloned from the remote): do what it says before other work, and tell the user.
 - Git is the undo for everything. End substantive sessions with `/wrap`.
-- Hook trouble: read `.claude/hooks/hooks.log`.
+- Hook trouble: read `.git/hub-hooks/hooks.log`. The hooks keep their log and working files there, outside the hub's content.
 
 ## Prohibitions
 

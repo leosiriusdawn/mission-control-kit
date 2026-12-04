@@ -23,17 +23,18 @@ Ask whether they want to go ahead.
 
 ## 2. Check what is installed
 
-The hub needs git 2.25 or newer and Python 3.9 or newer. Check with `git --version`, then `python3 --version`, `python --version` and `py --version`. One working Python is enough; the hooks find it under any of those names. A reply that mentions the Microsoft Store is Windows' placeholder, not a Python.
+The hub needs git 2.28 or newer and Python 3.9 or newer. Check with `git --version`, then `python3 --version`, `python --version` and `py --version`. One working Python is enough; the hooks find it under any of those names. A reply that mentions the Microsoft Store is Windows' placeholder, not a Python.
 
 **Windows**
 
-- No git: Claude Code has no Bash tool yet. Install Git for Windows with `winget install -e --id Git.Git` (from PowerShell), then ask the person to close and reopen Claude Code and say "continue the setup".
-- No Python: `winget search Python.Python.3` lists the current versions; install one, for example `winget install -e --id Python.Python.3.13`. A newly installed program is only found after Claude Code is restarted.
+- No git: Claude Code has no Bash tool yet, only PowerShell. Install Git for Windows from PowerShell with `winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements`. If you cannot run PowerShell yourself, ask the person to paste that command into a PowerShell window. Then ask them to close and reopen Claude Code and say "continue the setup".
+- No Python: `winget search Python.Python.3` lists the current versions; install one with the same two `--accept` flags, for example `winget install -e --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements`. A newly installed program is only found after Claude Code is restarted.
 - Run `git config --global core.longpaths true`. Without it, long dated filenames fail on Windows.
+- In the Bash tool, write Windows folders with forward slashes: `C:/Users/<name>/my-hub`, not `C:\Users\<name>\my-hub`.
 
 **macOS**
 
-- git and `python3` both come with Apple's command line developer tools. If either is missing, run `xcode-select --install`; a system dialog opens and the person has to click through it.
+- git and `python3` both come with Apple's command line developer tools. On a Mac without them, the version checks above themselves open a system dialog offering to install them; otherwise run `xcode-select --install`. Either way the person has to click through the dialog, and the install takes several minutes.
 
 **Linux**
 
@@ -58,12 +59,12 @@ mkdir -p "$HUB"
 cp -R template/. "$HUB"/
 cp DESIGN.md "$HUB"/
 cp LICENSE "$HUB"/.claude/KIT-LICENSE
-printf '{"source": "%s", "commit": "%s"}\n' "https://github.com/leodearden/mission-control-kit" "$(git rev-parse HEAD 2>/dev/null || printf unknown)" > "$HUB"/.claude/kit.json
+printf '{"source": "%s", "commit": "%s"}\n' "$(git remote get-url origin 2>/dev/null || printf '%s' https://github.com/leodearden/mission-control-kit)" "$(git rev-parse HEAD 2>/dev/null || printf unknown)" > "$HUB"/.claude/kit.json
 cd "$HUB"
 git init -b main
 ```
 
-`.claude/kit.json` records which version of the kit the hub was made from; `/hub-update` reads it later to bring in kit improvements. If this kit folder is not a git clone, `commit` is `unknown`, which `/hub-update` copes with. `.claude/KIT-LICENSE` is the kit's licence notice, which its terms ask copies to keep.
+`.claude/kit.json` records where this kit came from and which version of it the hub was made from; `/hub-update` reads it later to bring in kit improvements. Read the file back and check it is one line of valid JSON whose `source` is a web address. If this kit folder is not a git clone, `commit` is `unknown`, which `/hub-update` copes with. `.claude/KIT-LICENSE` is the kit's licence notice, which its terms ask copies to keep.
 
 Then confirm the hidden files arrived: `.gitignore`, `.gitattributes`, `.claude/settings.json`, `.claude/hooks/run`, `.claude/kit.json` and the five folders under `.claude/skills/`. If any is missing, the copy skipped hidden files: fix that before going on.
 
@@ -92,10 +93,10 @@ Test the rules before accepting them. Make up six or seven realistic items from 
 
 Then write the result:
 
-1. For each area create `<area>/STATUS.md` and `<area>/decisions.md`, as step 3 of `.claude/skills/new-area/SKILL.md` in the hub describes. Do not create `sources/`, `notes/` or `outputs/`.
-2. In the hub's `CLAUDE.md`, set the title, add the areas to the Map and add the routing rules.
+1. For each area create `<area>/STATUS.md` and `<area>/decisions.md`, copying the two layouts given under "Spine files" in `.claude/skills/new-area/SKILL.md` in the hub. Do not create `sources/`, `notes/` or `outputs/`.
+2. In the hub's `CLAUDE.md`, set the title, add the areas to the Map and add the routing rules. The frontmatter example and the Search section use `house-build` as a sample area: replace it, and the sample title and tags, with one of the person's own areas.
 3. In the hub's `INDEX.md`, set the date and add one row per area.
-4. Delete every `SETUP:` marker. Search the hub for `SETUP:` and confirm nothing is left.
+4. Delete every `SETUP:` marker. Search the whole hub for `SETUP:`, hidden folders included and `.git` excluded, and confirm nothing is left.
 
 Show the person the finished Map and routing rules and get a yes. Then commit everything with the message `hub: initial setup`.
 
@@ -103,7 +104,7 @@ Show the person the finished Map and routing rules and get a yes. Then commit ev
 
 Claude Code deletes its own local session transcripts after 30 days by default. The hub archives each of its sessions when the session ends, but a session whose end is missed is caught up later from the local copy, so the local copy must still exist.
 
-In the **user-level** settings file, add `"cleanupPeriodDays": 3650`. The file is `~/.claude/settings.json`; on Windows `~` means the user profile folder, so `%USERPROFILE%\.claude\settings.json`. Merge the key into the existing JSON; do not overwrite the file. Create it, containing only that key, if it does not exist.
+In the **user-level** settings file, add `"cleanupPeriodDays": 3650`. The file is `~/.claude/settings.json`; on Windows `~` means the user profile folder, so `%USERPROFILE%\.claude\settings.json`. Read the file first. Merge the key into the existing JSON and keep every other key; do not overwrite the file. If the key is already there with a value of 3650 or more, leave it. If the file is not valid JSON, stop and tell the person. If the file or its folder does not exist, create them, with the file containing only that key.
 
 This setting is per machine. It is not part of the hub and does not travel with it.
 
@@ -116,7 +117,9 @@ Any private git host works. For GitHub:
 - If the `gh` command is installed and signed in (`gh auth status`): `gh repo create <hub-name> --private --source . --remote origin --push`.
 - Otherwise ask the person to create a new repository in the browser, set to **Private**, with no README, no .gitignore and no licence, and to give you its HTTPS address. Then `git remote add origin <address>` and `git push -u origin main`.
 
-The first push may open a browser window for sign-in. The person completes it there. If git asks for a password in the terminal instead, stop and help them sign in with their host's own tool; do not have them paste a credential into the session.
+Prefer the HTTPS address. The hooks never answer a prompt, so with an SSH address the key must be loaded in an agent and the host already trusted: the manual push below does the first connection, and a key that asks for its passphrase each time will make every automatic push fail.
+
+The first push may open a browser window for sign-in. The person completes it there. If git asks for a username or password in the terminal instead, stop: GitHub does not accept account passwords there, so that prompt cannot succeed. Have the person sign in with GitHub's own tool in a terminal window of their own: install the GitHub CLI (`winget install -e --id GitHub.cli` on Windows, `brew install gh` on a Mac with Homebrew, or the installer from cli.github.com), run `gh auth login` and choose the browser sign-in, then run `gh auth setup-git`. After that the push works. Do not have them paste a credential into the session.
 
 Afterwards confirm two things: that `git status -sb` shows `main` tracking `origin/main` with nothing ahead, and that the repository is private (`gh repo view --json visibility`, or ask the person to look at its page).
 
@@ -124,9 +127,9 @@ Afterwards confirm two things: that `git status -sb` shows `main` tracking `orig
 
 Everything specific to the hooks is in this section.
 
-The hub's `.claude/settings.json` runs `.claude/hooks/run` with one of three events: `session-start`, `turn-end`, `session-end`. The hooks need no per-machine setup. They always exit 0 and write problems to `.claude/hooks/hooks.log`, which is where to look if any check below fails.
+The hub's `.claude/settings.json` runs `.claude/hooks/run` with one of three events: `session-start`, `turn-end`, `session-end`. The hooks need no per-machine setup. They always exit 0 and write problems to `.git/hub-hooks/hooks.log` inside the hub, which is where to look if any check below fails.
 
-**a. Pipe-test.** The hooks archive only transcripts named by a session id, as Claude Code names them, so the test file needs such a name. Make a new empty folder outside both the hub and the kit, and write a one-line transcript into it as `00000000-0000-4000-8000-000000000001.jsonl`, with the current date and time in UTC as the timestamp:
+**a. Pipe-test.** The hooks archive only transcripts named by a session id, as Claude Code names them, so the test file needs such a name. Make a new empty folder outside both the hub and the kit (on Windows, make it under the person's home folder so that it has an ordinary `C:/Users/...` path, not with `mktemp`), and write a one-line transcript into it as `00000000-0000-4000-8000-000000000001.jsonl`, with the current date and time in UTC as the timestamp:
 
 ```json
 {"type":"user","timestamp":"<now, as 2026-01-31T12:00:00Z>","message":{"content":"hub setup test"}}
@@ -148,7 +151,7 @@ printf '{"session_id":"00000000-0000-4000-8000-000000000001"}' | sh .claude/hook
 printf '{"session_id":"00000000-0000-4000-8000-000000000001"}' | sh .claude/hooks/run session-start
 ```
 
-Expect a commit containing `inbox/hook-test.md`, pushed, and no complaint from `session-start`. Remove `inbox/hook-test.md` afterwards and commit the removal with the message `hub: remove hook test file`.
+Run by hand like this, each hook finishes before its command returns. Expect a commit containing `inbox/hook-test.md`, pushed. `session-start` should print nothing and exit 0: anything it has to report is a paragraph starting `Hub sync:`. Remove `inbox/hook-test.md` afterwards, commit the removal with the message `hub: remove hook test file`, and run `git push`.
 
 **b. A real session.** The pipe-test shows the code works; only a real session shows that Claude Code runs it on this machine. Keep this setup session open and ask the person to:
 
@@ -162,14 +165,14 @@ Then check from here, with `git -C "$HUB"`: a `turn:` commit containing the note
 
 1. Whether the session-end hook runs when a window is closed in the desktop app or an editor extension, as it does when a terminal session is exited. If the transcript did not arrive, it is not lost: the next session's hooks catch it up. Say so, and suggest they end sessions with the exit command where they can.
 2. Whether project hooks and project skills behave in the desktop app as they do in the terminal. If the commits did not appear at all from the app, the terminal is the supported way to use the hub.
-3. What form the transcript path takes on Windows. If the transcript pair is missing while the `turn:` commit is present, read `hooks.log` and report what it says.
+3. What form the transcript path takes on Windows. If the transcript pair is missing while the `turn:` commit is present, read `.git/hub-hooks/hooks.log` and report what it says.
 
 ## 9. A second computer
 
 The hooks, skills and constitution travel with the hub, so a second machine needs very little. When the person asks to add one, on that machine:
 
 1. Install git and Python as in step 2, including `core.longpaths` on Windows.
-2. Clone the **hub's** remote, not this kit, to a folder outside any sync service.
+2. Clone the **hub's** remote, not this kit, to a folder outside any sync service. It must be a `git clone`: a folder made with `git init` and pointed at the remote afterwards shares no history with the hub, and the hooks refuse to commit in it.
 3. Set `cleanupPeriodDays` as in step 6.
 4. Open Claude Code in the clone and repeat step 8b.
 

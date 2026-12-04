@@ -7,14 +7,14 @@ import traceback
 from pathlib import Path
 from typing import Any, Optional
 
-from archive import parse_session_id
+from archive import ARCHIVE_DIR, parse_session_id
 from events import EVENTS, Invocation
 from guards import GuardPolicy
 from hook_log import HookLog
+from worktree import Hub, open_hub
 
-HOOKS_DIR = Path(__file__).resolve().parent
-HUB = HOOKS_DIR.parent.parent
-LOG_PATH = HOOKS_DIR / "hooks.log"
+HUB = Path(__file__).resolve().parent.parent.parent
+LOG_FILE = "hooks.log"
 STDIN_EXCERPT = 200
 
 
@@ -28,18 +28,23 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv: list[str]) -> int:
-    log = HookLog(LOG_PATH, "hook")
+    log = HookLog(None, "hook")
     try:
-        output = _run(argv, log)
+        located = open_hub(HUB)
+        repo = located if isinstance(located, Hub) else None
+        log = HookLog(repo.runtime_dir / LOG_FILE if repo else None, "hook")
+        if repo is None:
+            log.write(str(located))
+        output = _run(argv, repo, log)
         if output:
-            sys.stdout.buffer.write(output.encode("utf-8") + b"\n")
+            sys.stdout.buffer.write(output.encode("utf-8", "backslashreplace") + b"\n")
             sys.stdout.flush()
     except BaseException as error:  # noqa: BLE001
         log.write(f"unexpected {type(error).__name__}: {error} (argv={argv}) {_origin(error)}")
     return 0
 
 
-def _run(argv: list[str], log: HookLog) -> str:
+def _run(argv: list[str], repo: Optional[Hub], log: HookLog) -> str:
     parser = _Parser(prog="hub_hook.py")
     parser.add_argument("event", choices=sorted(EVENTS))
     parser.add_argument("--allow-nonportable-names", action="store_true")
@@ -52,9 +57,10 @@ def _run(argv: list[str], log: HookLog) -> str:
     session_id = parse_session_id(payload.get("session_id"))
     invocation = Invocation(
         hub=HUB,
+        repo=repo,
         session_id=session_id,
         transcript_path=_transcript_path(payload.get("transcript_path")),
-        policy=GuardPolicy(allow_nonportable_names=arguments.allow_nonportable_names),
+        policy=GuardPolicy(allow_nonportable_names=arguments.allow_nonportable_names, hook_written_dirs=(ARCHIVE_DIR,)),
         log=log.labelled(f"{arguments.event} {session_id[:8] if session_id else 'unknown'}"),
     )
     return EVENTS[arguments.event](invocation)

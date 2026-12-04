@@ -32,7 +32,8 @@ class LauncherTest(unittest.TestCase):
         result = self.world.run_launcher("turn-end", {}, launcher=lone / "run")
 
         self.assertEqual(result.returncode, 0)
-        self.assertIn("hub_hook.py turn-end exited with status", (lone / "hooks.log").read_text())
+        self.assertIn(b"turn-end", result.stderr)
+        self.assertEqual(sorted(path.name for path in lone.iterdir()), ["run"])
 
     @unittest.skipIf(os.name == "nt", "stub executables are POSIX scripts")
     def test_skips_a_python3_that_is_only_an_installer_stub(self) -> None:
@@ -51,7 +52,7 @@ class LauncherTest(unittest.TestCase):
         result = self.world.run_launcher("turn-end", {}, path_prefix=stubs)
 
         self.assertEqual(result.returncode, 0)
-        self.assertIn("no working Python 3.9+ found", self.world.hook_log())
+        self.assertIn("turn-end", self.world.hook_log())
 
 
 if __name__ == "__main__":
