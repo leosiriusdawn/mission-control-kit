@@ -73,4 +73,8 @@ MIT. See `LICENSE`.
 
 ## How far it has been tested
 
-The design ran daily for six months on one Linux machine before this kit was made from it. Support for Windows and macOS, and for moving between machines, was added for the kit. Setup ends with a check on your own computer for that reason, and tells you plainly what it could and could not confirm.
+The design ran daily for six months on one Linux machine before this kit was made from it. Support for Windows and macOS, and for moving between machines, was added for the kit.
+
+- The hook code has automated tests that drive it against real git repositories. They pass on Linux and on Windows, on Python 3.9 and 3.13. A dozen tests that need Unix-only fixtures are skipped on Windows.
+- The setup instructions were followed from scratch by a fresh Claude on Linux and produced a working hub.
+- Not yet observed: Claude Code itself running the hooks on Windows or macOS, and the desktop app on any system. Setup ends with a check on your own computer for that reason, and tells you plainly what it could and could not confirm.
