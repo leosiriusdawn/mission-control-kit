@@ -59,7 +59,7 @@ mkdir -p "$HUB"
 cp -R template/. "$HUB"/
 cp DESIGN.md "$HUB"/
 cp LICENSE "$HUB"/.claude/KIT-LICENSE
-printf '{"source": "%s", "commit": "%s"}\n' "$(git remote get-url origin 2>/dev/null || printf '%s' https://github.com/leodearden/mission-control-kit)" "$(git rev-parse HEAD 2>/dev/null || printf unknown)" > "$HUB"/.claude/kit.json
+printf '{"source": "%s", "commit": "%s"}\n' "$(git remote get-url origin 2>/dev/null || printf '%s' https://github.com/leosiriusdawn/mission-control-kit)" "$(git rev-parse HEAD 2>/dev/null || printf unknown)" > "$HUB"/.claude/kit.json
 cd "$HUB"
 git init -b main
 ```

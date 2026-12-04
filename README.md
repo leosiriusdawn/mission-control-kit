@@ -22,7 +22,7 @@ The files are ordinary Markdown. You can read and edit them with any editor, and
 
 ## How to start
 
-1. Put this kit somewhere on your computer: `git clone https://github.com/leodearden/mission-control-kit`, or download it as a zip and unpack it.
+1. Put this kit somewhere on your computer: `git clone https://github.com/leosiriusdawn/mission-control-kit`, or download it as a zip and unpack it.
 2. Open Claude Code in the kit folder.
 3. Say: **"Read SETUP.md and set me up."**
 
