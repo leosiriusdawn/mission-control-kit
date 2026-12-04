@@ -1,0 +1,26 @@
+#!/bin/sh
+# Runs hub_hook.py with the first Python >= 3.9 that actually executes, and always exits 0:
+# a non-zero exit (2 above all) from a Stop hook would stop Claude from finishing its turn.
+
+case $0 in
+  */*) hooks_dir=${0%/*} ;;
+  *\\*) hooks_dir=${0%\\*} ;;
+  *) hooks_dir=. ;;
+esac
+
+log() {
+  printf '%s [launcher] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$hooks_dir/hooks.log" 2>/dev/null
+}
+
+for python in python3 python "py -3"; do
+  if $python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1; then
+    $python -B -E -s "$hooks_dir/hub_hook.py" "$@"
+    status=$?
+    [ "$status" -eq 0 ] || log "hub_hook.py $* exited with status $status (run with $python)"
+    exit 0
+  fi
+done
+
+log "no working Python 3.9+ found (tried python3, python, py -3); hook '$*' skipped"
+cat >/dev/null 2>&1
+exit 0

@@ -1,0 +1,32 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+
+# rebuildable caches (search index etc.) and in-flight temporary files
+.index/
+*.tmp
+
+# hook runtime log
+.claude/hooks/hooks.log
+
+# per-machine Claude Code settings
+.claude/settings.local.json
+
+# video renders and large media: commit scripts and shot lists, not renders
+**/outputs/media/
+
+# raw capture: recordings and editor projects are gigabytes; the transcript
+# is the artefact worth versioning, not the audio it came from
+inbox/media/
+
+# transient SQLite sidecar files (WAL-mode); never commit these
+*.db-shm
+*.db-wal
+*.aup3-shm
+*.aup3-wal
+
+# python bytecode
+__pycache__/
+*.pyc

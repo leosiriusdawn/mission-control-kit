@@ -1,0 +1,15 @@
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+extend-include = ["template/.claude/hooks/*.py"]
+
+[tool.ruff.lint]
+extend-select = ["B", "UP", "SIM", "I"]
+# Annotations stay evaluable on Python 3.9 without postponed evaluation, so Optional is kept over `X | None`.
+extend-ignore = ["FA100"]
+
+[tool.pyright]
+include = ["template/.claude/hooks", "tests"]
+extraPaths = ["template/.claude/hooks", "tests"]
+pythonVersion = "3.9"
+typeCheckingMode = "standard"
